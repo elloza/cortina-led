@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src 'self' data: https://*.turso.io https://cdn.jsdelivr.net http://localhost:* http://127.0.0.1:*">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Cortina LED</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6' fill='%23ffb454'/></svg>">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #11151f; --panel: #1a2030; --field: #242c40; --line: #34405a;
+    --ink: #eef1f8; --soft: #a3aec6; --accent: #ffb454; --bad: #ff8a80;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; flex-wrap: wrap; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  #link { color: var(--soft); font-size: .9rem; flex: 1; min-width: 160px; }
+  main { display: grid; grid-template-columns: minmax(280px, 460px) minmax(300px, 560px); gap: 24px;
+         padding: 0 20px 32px; justify-content: center; align-items: start; }
+  .stage { position: sticky; top: 16px; }
+  #view { width: 100%; aspect-ratio: 1; display: block; background: #05070c; border-radius: 12px; touch-action: none; }
+  body.drawing #view { cursor: crosshair; }
+  .panel { background: var(--panel); border-radius: 12px; padding: 18px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 14px; overflow-x: auto; }
+  .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--soft); padding: 8px 10px; }
+  .tabs button[aria-selected=true] { color: var(--ink); border-color: var(--accent); }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 9px 14px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--soft); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #221500; font-weight: 600; }
+  button.on { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  textarea, select, input[type=file], input[type=text], input[type=password], #keepName { width: 100%; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  #keepName { flex: 1; width: auto; min-width: 120px; }
+  textarea { resize: vertical; min-height: 76px; font-size: 1.1rem; }
+  input[type=color] { width: 52px; height: 40px; padding: 3px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  label { display: block; font-size: .9rem; color: var(--soft); }
+  label > * { margin-top: 5px; color: var(--ink); }
+  label.check { display: flex; gap: 8px; align-items: center; color: var(--ink); }
+  label.check input { margin: 0; accent-color: var(--accent); width: 18px; height: 18px; }
+  section { display: grid; gap: 14px; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; align-items: end; }
+  .flow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .grid button { white-space: normal; text-align: left; }
+  .saved { display: flex; gap: 4px; }
+  #views { display: grid; gap: 10px; }
+  .views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .views button { padding: 6px; font-size: .8rem; white-space: normal; }
+  .views canvas { width: 100%; display: block; background: #05070c; border-radius: 4px; margin-bottom: 4px; image-rendering: pixelated; }
+  .saved .pick { flex: 1; }
+  p.bad { color: var(--bad); margin: 0; }
+  .send { display: grid; gap: 12px; margin-top: 14px; }
+  .hint { color: var(--soft); font-size: .88rem; margin: 0; }
+  #message { min-height: 1.45em; margin: 0; }
+  #message.bad { color: var(--bad); }
+  progress { width: 100%; height: 8px; accent-color: var(--accent); }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--soft); }
+  details section { margin-top: 12px; }
+  @media (max-width: 720px) {
+    main { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 12px 24px; }
+    .stage { position: static; width: min(100%, 340px); margin: 0 auto; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cortina LED</h1>
+  <span id="link">Sin comprobar</span>
+  <button id="check">Comprobar</button>
+  <button id="on">Encender</button>
+  <button id="off">Apagar</button>
+</header>
+<main>
+  <div class="stage">
+    <canvas id="view" width="800" height="800" role="img" aria-label="Vista previa de la cortina"></canvas>
+    <div class="send">
+      <label>Velocidad <output id="speedText"></output><input id="speed" type="range" min="1" max="100" value="75"></label>
+      <label>Brillo <output id="brightText"></output><input id="bright" type="range" min="1" max="100" value="100"></label>
+      <div class="flow">
+        <button id="send" class="main">Enviar a la cortina</button>
+        <button id="play" title="Cambia velocidad y brillo de lo que ya está guardado, sin volver a subirlo">Aplicar velocidad y brillo</button>
+      </div>
+      <form class="flow" id="keep" hidden>
+        <input id="keepName" maxlength="60" placeholder="Nombre" aria-label="Nombre para guardarla" required>
+        <button>Guardar</button>
+      </form>
+      <progress id="bar" max="1" value="0" hidden></progress>
+      <p id="message" role="status"></p>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel" id="setup" hidden></div>
+    <div class="panel" id="maker">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="text">Texto</button>
+        <button role="tab" data-tab="image">Imagen o GIF</button>
+        <button role="tab" data-tab="scene">Animaciones</button>
+        <button role="tab" data-tab="draw">Dibujar</button>
+        <button role="tab" data-tab="live">Color y efectos</button>
+        <button role="tab" data-tab="saved" hidden>Guardadas</button>
+      </div>
+
+      <section data-panel="text">
+        <label>Mensaje<textarea id="text" maxlength="300">¡Feliz Navidad! 🎄</textarea></label>
+        <div class="row">
+          <label>Movimiento<select id="mode"><option value="scroll">Desplazable</option><option value="static">Fijo</option></select></label>
+          <label>Letra<select id="size"><option value="big">Grande</option><option value="small">Pequeña</option><option value="tiny">Mini (mayúsculas)</option></select></label>
+          <label>Colores<select id="palette"><option value="christmas">Navidad</option><option value="rainbow">Arcoíris</option><option value="solid">Un color</option></select></label>
+        </div>
+        <div class="flow">
+          <label id="inkField">Letra<br><input id="ink" type="color" value="#ff0000"></label>
+          <label>Fondo<br><input id="paper" type="color" value="#000000"></label>
+        </div>
+      </section>
+
+      <section data-panel="image">
+        <label>Archivo<input id="file" type="file" accept="image/*"></label>
+        <p class="hint">También puedes arrastrarlo a la página o pegarlo con Ctrl+V. Con 20×20 puntos funcionan mejor los dibujos sencillos que las fotos.</p>
+        <label>Encaje<select id="fit"><option value="cover">Llenar, recortando los bordes</option><option value="contain">Entera, con márgenes</option><option value="stretch">Estirar</option></select></label>
+        <label class="check"><input id="enhance" type="checkbox" checked>Realzar colores (recomendado para fotos)</label>
+      </section>
+
+      <section data-panel="scene"><div class="grid" id="scenes"></div></section>
+
+      <section data-panel="draw">
+        <p class="hint">Pinta sobre la cortina de la vista previa.</p>
+        <div class="flow">
+          <input id="brush" type="color" value="#ff0000" aria-label="Color del pincel">
+          <span class="flow" id="swatches"></span>
+        </div>
+        <div class="flow">
+          <button id="erase">Borrador</button><button id="fill">Rellenar todo</button><button id="clear">Vaciar</button>
+        </div>
+      </section>
+
+      <section data-panel="live">
+        <p class="hint">Se aplican al momento y no borran la animación guardada. No tienen vista previa.</p>
+        <div class="flow">
+          <input id="solid" type="color" value="#ff3c00" aria-label="Color de toda la cortina">
+          <button id="paint">Toda de este color</button>
+        </div>
+        <div class="grid" id="effects"></div>
+      </section>
+
+      <section data-panel="saved">
+        <p class="hint" id="savedHint"></p>
+        <div class="grid" id="saved"></div>
+      </section>
+    </div>
+
+    <details class="panel">
+      <summary>Ajustes de la cortina</summary>
+      <section>
+        <label>Mirándola de frente, la caja del controlador está a la<select id="side"><option value="left">Izquierda</option><option value="right">Derecha</option></select></label>
+        <label class="check"><input id="flip" type="checkbox">Está del revés (arriba y abajo cambiados)</label>
+        <p class="hint">Si cambias la cortina de sitio, o sale en espejo o del revés, calíbrala: se envía una F de prueba, que sustituye a lo que haya puesto, y dices cómo la ves.</p>
+        <div class="flow"><button id="calibrate">Calibrar</button></div>
+        <div id="views" hidden>
+          <p class="hint">Mira la cortina de frente y toca el dibujo que sea igual:</p>
+          <div class="views"></div>
+        </div>
+      </section>
+    </details>
+  </div>
+</main>
+
+<script>window.cortinaCatalog = {"scenes": [{"name": "arbol", "title": "Árbol"}, {"name": "nieve", "title": "Nieve"}, {"name": "muneco", "title": "Muñeco de nieve"}, {"name": "fuegos", "title": "Fuegos artificiales"}, {"name": "chimenea", "title": "Chimenea"}, {"name": "estrellas", "title": "Estrellas"}, {"name": "baston", "title": "Bastón de caramelo"}, {"name": "corazon", "title": "Corazón"}, {"name": "arcoiris", "title": "Arcoíris"}, {"name": "orientacion", "title": "Prueba de orientación"}], "effects": [{"id": 1, "title": "Destellos de color"}, {"id": 2, "title": "Arcoíris diagonal"}, {"id": 3, "title": "Arcoíris en columnas"}, {"id": 4, "title": "Arcoíris a cuadros"}, {"id": 5, "title": "Arcoíris en líneas"}, {"id": 6, "title": "Rayas azules y blancas"}, {"id": 7, "title": "Barrido morado y cian"}, {"id": 8, "title": "Bandas primarias"}, {"id": 9, "title": "Relleno arcoíris"}, {"id": 10, "title": "Arcoíris apilado"}, {"id": 11, "title": "Arcoíris apilado lateral"}, {"id": 12, "title": "Lluvia de hielo"}, {"id": 13, "title": "Bandas arcoíris"}, {"id": 14, "title": "Ruido RGB"}, {"id": 15, "title": "Lluvia morada"}, {"id": 16, "title": "Cruce rojo y azul"}, {"id": 17, "title": "Ciclo de color"}]};</script>
+<script src="cloud.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const N = 20;
+let tab = 'text', scene = 'arbol', picture = null, brush = '#ff0000';
+let frames = new Uint8Array(1200), count = 1, busy = false;
+const drawing = new Uint8Array(1200);
+
+// La web pública (cloud.js) no habla con este PC sino con la pasarela, a través de Turso.
+const cloud = window.cortinaCloud;
+async function api(path, body, method) {
+  if (cloud) return cloud.api(path, body, method);
+  const options = body === undefined ? {} : {
+    method: method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  };
+  let response;
+  try { response = await fetch('/api/' + path, options); }
+  catch { throw new Error('El programa no responde. ¿Sigue abierta su ventana?'); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof data.detail === 'string' ? data.detail : 'Datos no válidos');
+  }
+  return data;
+}
+function say(text, bad) { $('message').textContent = text; $('message').className = bad ? 'bad' : ''; }
+
+/* --- Vista previa --- */
+const ctx = $('view').getContext('2d');
+let shown = -1, started = performance.now();
+// La misma curva aproximada que usa el servidor.
+const frameTime = speed => 5000 * Math.pow(0.01, (Math.max(speed, 10) - 10) / 90);
+
+function paint(pixels, base) {
+  const cell = 800 / N;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#05070c';
+  ctx.fillRect(0, 0, 800, 800);
+  ctx.fillStyle = '#161c2a';
+  for (let x = 0; x < N; x++) ctx.fillRect(x * cell + cell / 2 - 1, 0, 2, 800);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < N * N; i++) {
+    const r = pixels[base + i * 3], g = pixels[base + i * 3 + 1], b = pixels[base + i * 3 + 2];
+    const x = (i % N + .5) * cell, y = (Math.floor(i / N) + .5) * cell;
+    if (r + g + b < 8) {
+      ctx.fillStyle = '#1b2233';
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+      continue;
+    }
+    ctx.fillStyle = `rgba(${r},${g},${b},.22)`;
+    ctx.beginPath(); ctx.arc(x, y, cell * .72, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.beginPath(); ctx.arc(x, y, cell * .33, 0, 7); ctx.fill();
+  }
+}
+function loop(now) {
+  const index = Math.floor((now - started) / frameTime(+$('speed').value)) % count;
+  if (index !== shown) { shown = index; paint(frames, index * 1200); }
+  requestAnimationFrame(loop);
+}
+function show(pixels, total) { frames = pixels; count = total; shown = -1; started = performance.now(); }
+
+function drawingUrl() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = N;
+  const image = new ImageData(N, N);
+  for (let i = 0; i < N * N; i++) {
+    image.data.set(drawing.subarray(i * 3, i * 3 + 3), i * 4);
+    image.data[i * 4 + 3] = 255;
+  }
+  canvas.getContext('2d').putImageData(image, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+function spec() {
+  if (tab === 'text') {
+    return { kind: 'text', text: $('text').value, mode: $('mode').value, size: $('size').value,
+             palette: $('palette').value, color: $('ink').value, background: $('paper').value };
+  }
+  if (tab === 'image') return picture && { kind: 'image', data: picture, fit: $('fit').value, enhance: $('enhance').checked };
+  if (tab === 'scene') return { kind: 'scene', name: scene };
+  if (tab === 'draw') return { kind: 'image', data: drawingUrl(), fit: 'stretch', enhance: false };
+  if (tab === 'saved') return cloud.chosen && { kind: 'saved', id: cloud.chosen };
+  return null;
+}
+let version = 0, timer, ready = false;
+function refresh(delay = 0) {
+  clearTimeout(timer);
+  ready = false; update();
+  const mine = ++version;
+  $('inkField').hidden = $('palette').value !== 'solid';
+  timer = setTimeout(async () => {
+    const wanted = spec();
+    if (!wanted || (wanted.kind === 'text' && !wanted.text.trim())) { show(new Uint8Array(1200), 1); if (!busy) say(''); return; }
+    try {
+      const data = await api('preview', { spec: wanted });
+      if (mine !== version) return;
+      show(Uint8Array.from(atob(data.frames), c => c.charCodeAt(0)), data.count);
+      if (data.count > 1 || data.kept) { $('speed').value = data.speed; labels(); }
+      ready = true;
+      if (!busy) say(data.note);
+    } catch (error) {
+      if (mine === version && !busy) say(error.message, true);
+    }
+    update();
+  }, delay);
+}
+
+/* --- Órdenes --- */
+function labels() { $('speedText').textContent = $('speed').value; $('brightText').textContent = $('bright').value; }
+function update() {
+  for (const button of document.querySelectorAll('#check,#on,#off,#play,#paint,#effects button,#calibrate,.views button,#side,#flip')) button.disabled = busy;
+  $('send').disabled = busy || !ready;
+  $('send').hidden = tab === 'live';
+  $('keep').hidden = !cloud || tab === 'live' || tab === 'saved';
+  for (const button of document.querySelectorAll('#keep button,#saved button')) button.disabled = busy || (button.closest('#keep') && !ready);
+}
+function showState(state) {
+  if (state.text) { $('link').textContent = state.text; return; }
+  const modes = { color: 'color fijo', efecto: 'efecto ' + state.effect, animacion: 'animación guardada', inicial: 'modo inicial' };
+  $('link').textContent = (state.on ? 'Encendida, ' : 'Apagada, ') + (modes[state.mode] || state.mode);
+}
+async function order(path, body, ok) {
+  if (busy) return;
+  busy = true; update(); say('Hablando con la cortina…');
+  try { showState(await api(path, body)); say(ok); }
+  catch (error) { say(error.message, true); }
+  busy = false; update();
+}
+const levels = () => ({ speed: +$('speed').value, brightness: +$('bright').value });
+
+// Sigue el envío hasta que acaba. Devuelve true si la cortina lo ha confirmado.
+async function follow() {
+  let ok = false;
+  busy = true; update(); $('bar').hidden = false;
+  for (;;) {
+    let status;
+    try { status = await api('status'); }
+    catch (error) { say(error.message, true); break; }
+    const job = status.job;
+    if (job.state === 'uploading') {
+      $('bar').value = job.done / job.total;
+      say(`${job.label || 'Subiendo'}… ${Math.round(100 * job.done / job.total)} %`);
+    } else if (job.state === 'connecting') {
+      $('bar').removeAttribute('value'); say(job.label || 'Buscando la cortina…');
+    } else {
+      if (job.state === 'error') say(job.error, true);
+      else { ok = !job.late; say(job.note || 'Enviado. La cortina lo repite sola, aunque apagues el PC.'); if (status.state) showState(status.state); }
+      break;
+    }
+    await new Promise(done => setTimeout(done, 400));
+  }
+  busy = false; $('bar').hidden = true; update();
+  return ok;
+}
+async function send(wanted, options) {
+  if (busy) return false;
+  busy = true; update();
+  try { await api('send', { spec: wanted, ...options }); }
+  catch (error) { busy = false; update(); say(error.message, true); return false; }
+  return follow();
+}
+$('send').onclick = () => send(spec(), levels());
+$('play').onclick = () => order('play', levels(), 'Aplicado a la animación guardada.');
+$('check').onclick = () => order('state', undefined, 'La cortina responde.');
+$('on').onclick = () => order('power', { on: true }, '');
+$('off').onclick = () => order('power', { on: false }, '');
+$('paint').onclick = () => order('color', { color: $('solid').value, brightness: +$('bright').value }, '');
+
+/* --- Pestañas y campos --- */
+function select(name) {
+  tab = name;
+  document.body.classList.toggle('drawing', tab === 'draw');
+  for (const button of document.querySelectorAll('[data-tab]')) button.setAttribute('aria-selected', button.dataset.tab === tab);
+  for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== tab;
+  refresh();
+}
+for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => select(button.dataset.tab);
+for (const id of ['text', 'mode', 'size', 'palette', 'ink', 'paper', 'fit', 'enhance']) $(id).addEventListener('input', () => refresh(200));
+for (const id of ['speed', 'bright']) $(id).addEventListener('input', labels);
+
+function load(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { say('Ese archivo no es una imagen.', true); return; }
+  const reader = new FileReader();
+  reader.onload = () => { picture = reader.result; select('image'); };
+  reader.readAsDataURL(file);
+}
+$('file').onchange = event => load(event.target.files[0]);
+addEventListener('dragover', event => event.preventDefault());
+addEventListener('drop', event => { event.preventDefault(); load(event.dataTransfer.files[0]); });
+addEventListener('paste', event => { const file = event.clipboardData.files[0]; if (file) { event.preventDefault(); load(file); } });
+
+/* --- Dibujo --- */
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+let lastCell = null;
+function setBrush(color) { brush = color; $('erase').classList.toggle('on', color === '#000000'); if (color !== '#000000') $('brush').value = color; }
+function stroke(event) {
+  const box = $('view').getBoundingClientRect();
+  const x = Math.floor((event.clientX - box.left) / box.width * N), y = Math.floor((event.clientY - box.top) / box.height * N);
+  const from = lastCell || [x, y], steps = Math.max(1, Math.abs(x - from[0]), Math.abs(y - from[1]));
+  for (let i = 0; i <= steps; i++) {
+    const px = Math.round(from[0] + (x - from[0]) * i / steps), py = Math.round(from[1] + (y - from[1]) * i / steps);
+    if (px >= 0 && px < N && py >= 0 && py < N) drawing.set(rgb(brush), (py * N + px) * 3);
+  }
+  lastCell = [x, y];
+  show(drawing, 1);
+}
+$('view').onpointerdown = event => { if (tab !== 'draw') return; $('view').setPointerCapture(event.pointerId); lastCell = null; stroke(event); };
+$('view').onpointermove = event => { if (tab === 'draw' && event.buttons) stroke(event); };
+$('view').onpointerup = () => { if (tab === 'draw') refresh(150); };
+$('brush').oninput = event => setBrush(event.target.value);
+$('erase').onclick = () => setBrush(brush === '#000000' ? $('brush').value : '#000000');
+$('fill').onclick = () => { for (let i = 0; i < 400; i++) drawing.set(rgb(brush), i * 3); refresh(); };
+$('clear').onclick = () => { drawing.fill(0); refresh(); };
+for (const color of ['#ff0000', '#ff3c00', '#ffb400', '#00ff00', '#00ffff', '#0000ff', '#a000ff', '#ff0080', '#ffffff']) {
+  const button = document.createElement('button');
+  button.style.cssText = `background:${color};width:34px;height:34px;padding:0`;
+  button.setAttribute('aria-label', 'Color ' + color);
+  button.onclick = () => setBrush(color);
+  $('swatches').append(button);
+}
+
+/* --- Ajustes --- */
+let settings = {};
+async function saveSettings() {
+  settings = await api('settings', { ...settings, controller_side: $('side').value, flip: $('flip').checked }, 'PUT');
+}
+for (const id of ['side', 'flip']) $(id).onchange = async () => {
+  try { await saveSettings(); say('Ajustes guardados. Valen para el siguiente envío.'); }
+  catch (error) { say(error.message, true); }
+};
+
+/* --- Calibración: cómo se ve la F de prueba dice qué hay que corregir --- */
+const TEST = { kind: 'scene', name: 'orientacion' };
+const VIEWS = [['Bien', false, false], ['En espejo', true, false], ['Boca abajo', false, true], ['Girada', true, true]];
+async function calibrate() {
+  try {
+    if (!$('views').querySelector('canvas')) {
+      const test = await api('preview', { spec: TEST });
+      const pixels = Uint8Array.from(atob(test.frames), c => c.charCodeAt(0));
+      for (const [title, mirror, upside] of VIEWS) {
+        const canvas = document.createElement('canvas'), image = new ImageData(N, N);
+        canvas.width = canvas.height = N;
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          const from = ((upside ? N - 1 - y : y) * N + (mirror ? N - 1 - x : x)) * 3;
+          image.data.set([...pixels.subarray(from, from + 3), 255], (y * N + x) * 4);
+        }
+        canvas.getContext('2d').putImageData(image, 0, 0);
+        const button = document.createElement('button');
+        button.append(canvas, title);
+        button.onclick = () => correct(mirror, upside);
+        $('views').querySelector('.views').append(button);
+      }
+      update();
+    }
+  } catch (error) { say(error.message, true); return; }
+  $('views').hidden = true;
+  if (!await send(TEST, { speed: 50, brightness: 100 })) return;
+  $('views').hidden = false;
+  say('Prueba enviada. Toca abajo el dibujo que coincida con la cortina.');
+}
+async function correct(mirror, upside) {
+  if (busy) return;
+  if (!mirror && !upside) {
+    $('views').hidden = true;
+    say('Calibrada. Ya puedes volver a enviar lo que quieras.');
+    return;
+  }
+  const before = [$('side').value, $('flip').checked];
+  if (mirror) $('side').value = $('side').value === 'left' ? 'right' : 'left';
+  if (upside) $('flip').checked = !$('flip').checked;
+  try { await saveSettings(); }
+  catch (error) { [$('side').value, $('flip').checked] = before; say(error.message, true); return; }
+  await calibrate();  // se repite la prueba, ya corregida, para confirmarlo
+}
+$('calibrate').onclick = calibrate;
+
+async function boot() {
+  labels(); select('text'); requestAnimationFrame(loop);
+  try {
+    const [catalog, saved, status] = await Promise.all([api('catalog'), api('settings'), api('status')]);
+    settings = saved; $('side').value = saved.controller_side; $('flip').checked = saved.flip;
+    for (const item of catalog.scenes) {
+      const button = document.createElement('button');
+      button.textContent = item.title;
+      button.classList.toggle('on', item.name === scene);
+      button.onclick = () => {
+        scene = item.name;
+        for (const other of $('scenes').children) other.classList.toggle('on', other === button);
+        refresh();
+      };
+      $('scenes').append(button);
+    }
+    for (const item of catalog.effects) {
+      const button = document.createElement('button');
+      button.textContent = item.title;
+      button.onclick = () => order('effect', { effect: item.id, ...levels() }, item.title);
+      $('effects').append(button);
+    }
+    if (status.state) showState(status.state);
+    if (['connecting', 'uploading'].includes(status.job.state)) follow();
+    update();
+  } catch (error) { say(error.message, true); }
+}
+if (cloud) cloud.start({ $, say, select, refresh, boot, follow, showState, update, isBusy: () => busy, spec, levels, setBusy: value => { busy = value; update(); } });
+else boot();
+</script>
+</body>
+</html>
