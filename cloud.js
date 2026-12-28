@@ -131,14 +131,18 @@ let access = null, ui, settings = { controller_side: 'right', flip: false }, cur
 const read = () => { try { return JSON.parse(localStorage.getItem(STORE)); } catch { return null; } };
 const db = (...statements) => sql(access, ...statements);
 
-function accessFromLink() {
-  const code = new URLSearchParams(location.hash.slice(1)).get('acceso');
+function readLink(hash) {
+  const code = new URLSearchParams(hash).get('acceso');
   if (!code) return null;
-  history.replaceState(null, '', location.pathname + location.search);  // que no quede a la vista
   try {
     const [url, token] = JSON.parse(atob(code.replace(/-/g, '+').replace(/_/g, '/')));
     return { url: cleanUrl(url), token };
   } catch { return null; }
+}
+function accessFromLink() {
+  const found = readLink(location.hash.slice(1));
+  if (location.hash.includes('acceso=')) history.replaceState(null, '', location.pathname + location.search);  // que no quede a la vista
+  return found;
 }
 const accessLink = () => location.origin + location.pathname + '#acceso=' +
   btoa(JSON.stringify([access.url, access.token])).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -146,7 +150,7 @@ const accessLink = () => location.origin + location.pathname + '#acceso=' +
 /* --- Motor de dibujo --- */
 let worker, calls = new Map(), serial = 0;
 function startEngine() {
-  worker = new Worker('worker.js', { type: 'module' });
+  worker = new Worker('worker.js?v=6b0cd63a', { type: 'module' });
   const fail = text => {
     broken = 'No se ha podido cargar el motor de dibujo. Recarga la página.';
     console.error(text);
@@ -258,6 +262,12 @@ function describe(info) {
   text += info.power < 0 ? 'Cortina a la vista' : info.power ? 'Cortina encendida' : 'Cortina apagada';
   return text + (info.rssi < -85 ? ' (señal floja)' : '');
 }
+// Lo que enseña la cabecera.
+function brief(info) {
+  const seen = info && info.online && info.phase !== 'waiting' && info.ago >= 0 && info.ago <= 600;
+  return { text: describe(info), level: seen ? 'ok' : info && info.online ? 'warn' : 'off',
+           on: seen && info.power >= 0 ? !!info.power : null };
+}
 // Cómo va el último encargo, con la forma que espera index.html.
 function progress(info) {
   if (!current) return { state: 'idle' };
@@ -291,7 +301,7 @@ async function perform(order) {
     const info = await device(), job = progress(info);
     if (job.state === 'error') throw new Error(job.error);
     if (job.late) throw new Error(job.note);
-    if (job.state === 'done') return { text: describe(info) };
+    if (job.state === 'done') return brief(info);
   }
 }
 
@@ -325,9 +335,9 @@ const routes = {
   async status() {
     if (current) await pause(800);
     const info = await device(), job = progress(info);
-    return { job, state: { text: describe(info) } };
+    return { job, state: brief(info) };
   },
-  state: async () => ({ text: describe(await device()) }),
+  state: async () => brief(await device()),
   power: ({ on }) => perform(orders.power(on)),
   play: ({ speed, brightness }) => perform(orders.play(speed, brightness)),
   color: ({ color, brightness }) => perform(orders.color(color, brightness)),
@@ -347,71 +357,97 @@ async function connect(candidate) {
 }
 function askAccess(error) {
   const { $ } = ui;
-  $('maker').hidden = true;
-  document.querySelector('.stage').hidden = true;
-  document.querySelector('header').hidden = true;
-  document.querySelector('details').hidden = true;
-  const url = element('input', { type: 'text', required: true, placeholder: 'libsql://…turso.io', autocomplete: 'off' });
+  document.body.classList.add('asking');
+  const url = element('input', { type: 'text', required: true, placeholder: 'libsql://…turso.io', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
   const token = element('input', { type: 'password', required: true, autocomplete: 'off' });
   const note = element('p', { className: error ? 'bad' : 'hint', textContent: error || '' });
   note.setAttribute('role', 'status');
   const button = element('button', { className: 'main', textContent: 'Conectar' });
+  const secret = element('label', {}, 'Clave de acceso (token)', token);
   const form = element('form', {}, element('section', {},
     element('strong', { textContent: 'Conecta con tu cortina' }),
-    element('p', { className: 'hint', textContent: 'Solo hace falta una vez en cada móvil u ordenador. Los datos se quedan en este navegador.' }),
-    element('label', {}, 'Dirección de la base de datos de Turso', url),
-    element('label', {}, 'Clave de acceso (token)', token), button, note));
+    element('p', { className: 'hint', textContent: 'Solo una vez en cada aparato. Si ya la usas en otro, pega su enlace de acceso; si no, la dirección y la clave de Turso.' }),
+    element('label', {}, 'Enlace de acceso o dirección de Turso', url), secret, button, note));
+  const pasted = () => readLink(url.value.trim().split('#')[1] || '');
+  url.oninput = () => { secret.hidden = !!pasted(); token.required = !pasted(); };
   form.onsubmit = async event => {
     event.preventDefault();
     button.disabled = true; note.className = 'hint'; note.textContent = 'Conectando…';
-    try { await connect({ url: cleanUrl(url.value), token: token.value.trim() }); location.reload(); }
+    try { await connect(pasted() || { url: cleanUrl(url.value), token: token.value.trim() }); location.reload(); }
     catch (problem) { note.className = 'bad'; note.textContent = problem.message; button.disabled = false; }
   };
   $('setup').replaceChildren(form);
   $('setup').hidden = false;
 }
+// Miniaturas de las guardadas. El id es la huella del contenido: una vez hechas, valen siempre.
+const THUMBS = STORE + '-miniaturas';
+let thumbs = {};
+try { thumbs = JSON.parse(localStorage.getItem(THUMBS)) || {}; } catch { /* se vuelven a hacer */ }
+async function thumbnail(id) {
+  if (!thumbs[id]) {
+    const { pack, turn } = await load(id);
+    const { count, frames } = unpack(pack, turn & 1 ? 'right' : 'left', !!(turn & 2));
+    let best = 0, most = -1;
+    for (let f = 0; f < count; f++) {
+      const light = frames.subarray(f * 1200, (f + 1) * 1200).reduce((a, b) => a + b, 0);
+      if (light > most) { most = light; best = f; }
+    }
+    thumbs[id] = toBase64(frames.subarray(best * 1200, (best + 1) * 1200));
+  }
+  return fromBase64(thumbs[id]);
+}
+async function addThumbnails(cards) {
+  try {
+    for (const [id, node] of cards) node.querySelector('canvas').replaceWith(ui.card('', await thumbnail(id)).firstChild);
+    localStorage.setItem(THUMBS, JSON.stringify(Object.fromEntries(cards.map(([id]) => [id, thumbs[id]]))));
+  } catch { /* sin miniatura también se puede elegir */ }
+}
 async function listSaved() {
   const { $ } = ui;
   const [rows] = await db(['SELECT id,name FROM anim WHERE saved=1 ORDER BY name COLLATE NOCASE']);
-  $('savedHint').textContent = rows.length ? 'Elige una para verla y enviarla.' : 'Aún no hay ninguna. Prepara algo en las otras pestañas y pulsa Guardar.';
-  $('saved').replaceChildren(...rows.map(([id, name]) => {
-    const pick = element('button', { textContent: name });
-    pick.classList.toggle('on', id === api.chosen);
-    pick.onclick = () => {
-      api.chosen = id;
-      for (const other of $('saved').querySelectorAll('.pick')) other.classList.toggle('on', other === pick);
+  $('savedHint').textContent = rows.length ? '' : 'Aún no hay ninguna. Prepara algo en otra sección y guárdalo.';
+  $('savedHint').hidden = !!rows.length;
+  const cards = rows.map(([id, name]) => {
+    const pick = ui.card(name, null, () => {
+      choose(id, name);
+      for (const [, other] of cards) other.classList.toggle('on', other === pick);
       ui.refresh();
-    };
+    });
     pick.classList.add('pick');
-    const drop = element('button', { textContent: 'Borrar' });
-    drop.setAttribute('aria-label', 'Borrar ' + name);
-    drop.onclick = async () => {
-      if (drop.textContent !== '¿Seguro?') {
-        drop.textContent = '¿Seguro?';
-        setTimeout(() => { drop.textContent = 'Borrar'; }, 4000);
-        return;
-      }
-      try {
-        await db(['UPDATE anim SET saved=0 WHERE id=?', id]);  // la limpieza la quita más tarde
-        if (api.chosen === id) { api.chosen = null; ui.refresh(); }
-        await listSaved();
-      } catch (error) { ui.say(error.message, true); }
-    };
-    return element('div', { className: 'saved' }, pick, drop);
-  }));
+    pick.classList.toggle('on', id === api.chosen);
+    return [id, pick];
+  });
+  $('saved').replaceChildren(...cards.map(([, node]) => node));
+  addThumbnails(cards);
+}
+function choose(id, name) {
+  api.chosen = id;
+  ui.$('dropText').textContent = `¿Borrar «${name}»?`;
+}
+async function dropChosen() {
+  ui.close('drop');
+  try {
+    await db(['UPDATE anim SET saved=0 WHERE id=?', api.chosen]);  // la limpieza la quita más tarde
+    api.chosen = null;
+    await listSaved();
+    ui.refresh();
+  } catch (error) { ui.say(error.message, true); }
 }
 function addAccessButtons() {
   const { $, say } = ui;
-  const share = element('button', { textContent: 'Copiar enlace de acceso' });
+  const phone = navigator.share && matchMedia('(pointer: coarse)').matches;
+  const share = element('button', { textContent: phone ? 'Compartir acceso' : 'Copiar enlace de acceso' });
   share.onclick = async () => {
+    if (phone) { navigator.share({ title: 'Cortina LED', url: accessLink() }).catch(() => {}); return; }
+    ui.close('settings');
     try { await navigator.clipboard.writeText(accessLink()); say('Enlace copiado. Quien lo tenga podrá manejar la cortina.'); }
     catch { say('El navegador no deja copiar el enlace.', true); }
   };
-  const forget = element('button', { textContent: 'Olvidar en este dispositivo' });
+  const forget = element('button', { textContent: 'Olvidar aquí', title: 'Borra la clave de este dispositivo' });
   forget.onclick = () => { localStorage.removeItem(STORE); location.reload(); };
   $('side').closest('section').append(
-    element('p', { className: 'hint', textContent: 'Para usarla desde otro móvil sin escribir la clave, abre allí el enlace de acceso.' }),
-    element('div', { className: 'flow' }, share, forget));
+    element('p', { className: 'hint', textContent: 'Para usarla desde otro móvil, abre allí el enlace de acceso. Quien lo tenga podrá manejar la cortina.' }),
+    element('div', { className: 'line' }, share, forget));
 }
 
 const api = window.cortinaCloud = {
@@ -437,10 +473,11 @@ const api = window.cortinaCloud = {
     startEngine();
     document.querySelector('[data-tab=saved]').hidden = false;
     addAccessButtons();
-    $('keep').onsubmit = async event => {
+    $('dropYes').onclick = dropChosen;
+    $('keepForm').onsubmit = async event => {
       event.preventDefault();
       if (ui.isBusy()) return;
-      ui.setBusy(true); say('Guardando…');
+      ui.close('keep'); ui.setBusy(true); say('Guardando…');
       try {
         const name = $('keepName').value.trim();
         await store(ui.spec(), name);
@@ -455,8 +492,8 @@ const api = window.cortinaCloud = {
     listSaved().catch(error => say(error.message, true));
     setInterval(async () => {
       if (document.hidden || ui.isBusy()) return;
-      try { const info = await device(); if (!ui.isBusy()) ui.showState({ text: describe(info) }); }
-      catch { ui.showState({ text: 'Sin conexión' }); }
+      try { const info = await device(); if (!ui.isBusy()) ui.showState(brief(info)); }
+      catch { ui.showState({ text: 'Sin conexión a internet', level: 'off' }); }
     }, 6000);
   },
 };

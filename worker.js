@@ -4,6 +4,7 @@ import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyod
 const MODULES = ['__init__', 'cloud', 'font', 'protocol', 'render', 'scenes'];
 
 function paintEmoji(char) {
+  if (typeof OffscreenCanvas === 'undefined') return new Uint8Array(160000);  // iOS antiguo: el texto sale sin el emoji
   const context = new OffscreenCanvas(200, 200).getContext('2d', { willReadFrequently: true });
   context.font = '109px "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif';
   context.textBaseline = 'middle';

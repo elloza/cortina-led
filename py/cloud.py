@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable, Sequence
+from functools import cache
 
 from PIL import Image
 from pydantic import BaseModel, ValidationError
@@ -77,10 +78,22 @@ def reorient(data: bytes, mirror: bool, upside: bool) -> bytes:
     return pack(frames)
 
 
+def _thumbnail(name: str) -> str:
+    """El fotograma más luminoso de la escena, en RGB y base64."""
+    pixels = render(_Wrapper(spec={"kind": "scene", "name": name}).spec).preview()
+    size = protocol.SIZE**2 * 3
+    frames = [pixels[at : at + size] for at in range(0, len(pixels), size)]
+    return base64.b64encode(max(frames, key=sum)).decode()
+
+
+@cache
 def catalog() -> dict:
     """Escenas y efectos: la web lo lleva ya escrito, para no esperar a que cargue Python."""
     return {
-        "scenes": [{"name": name, "title": scene.title} for name, scene in scenes.SCENES.items()],
+        "scenes": [
+            {"name": name, "title": scene.title, "thumb": _thumbnail(name)}
+            for name, scene in scenes.SCENES.items()
+        ],
         "effects": [{"id": number, "title": title} for number, title in protocol.EFFECTS.items()],
     }
 
