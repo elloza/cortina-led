@@ -124,7 +124,21 @@ async function sql(access, ...statements) {
   return results.slice(0, -1).map(result => result.response.result.rows.map(row => row.map(decode)));
 }
 
-if (typeof module !== 'undefined') { module.exports = { orders, crc32, unpack, cleanUrl, SCHEMA }; return; }
+/* --- Entrar con nombre y contraseña: abre acceso.json, que escribe acceso.py --- */
+async function unlock(locked, name, password) {
+  const secret = new TextEncoder().encode(name.trim().toLowerCase() + '\n' + password.trim());
+  const base = await crypto.subtle.importKey('raw', secret, 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: fromBase64(locked.salt), iterations: locked.rounds },
+    base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  let open;
+  try { open = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64(locked.nonce) }, key, fromBase64(locked.data)); }
+  catch { throw new Error('El nombre o la contraseña no son correctos.'); }
+  const [url, token] = JSON.parse(new TextDecoder().decode(open));
+  return { url: cleanUrl(url), token };
+}
+
+if (typeof module !== 'undefined') { module.exports = { orders, crc32, unpack, cleanUrl, unlock, SCHEMA }; return; }
 
 /* --- Acceso --- */
 let access = null, ui, settings = { controller_side: 'right', flip: false }, current = null, broken = '';
@@ -150,7 +164,7 @@ const accessLink = () => location.origin + location.pathname + '#acceso=' +
 /* --- Motor de dibujo --- */
 let worker, calls = new Map(), serial = 0;
 function startEngine() {
-  worker = new Worker('worker.js?v=6b0cd63a', { type: 'module' });
+  worker = new Worker('worker.js?v=78d42ac2', { type: 'module' });
   const fail = text => {
     broken = 'No se ha podido cargar el motor de dibujo. Recarga la página.';
     console.error(text);
@@ -355,28 +369,56 @@ async function connect(candidate) {
   access = candidate;
   localStorage.setItem(STORE, JSON.stringify(access));
 }
-function askAccess(error) {
+async function lockedAccess() {
+  try {
+    const response = await fetch('acceso.json', { cache: 'no-cache' });
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
+}
+async function askAccess(error) {
   const { $ } = ui;
   document.body.classList.add('asking');
-  const url = element('input', { type: 'text', required: true, placeholder: 'libsql://…turso.io', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
-  const token = element('input', { type: 'password', required: true, autocomplete: 'off' });
+  const locked = await lockedAccess();
+  const plain = { required: true, autocapitalize: 'off', spellcheck: false };
   const note = element('p', { className: error ? 'bad' : 'hint', textContent: error || '' });
   note.setAttribute('role', 'status');
-  const button = element('button', { className: 'main', textContent: 'Conectar' });
-  const secret = element('label', {}, 'Clave de acceso (token)', token);
-  const form = element('form', {}, element('section', {},
-    element('strong', { textContent: 'Conecta con tu cortina' }),
-    element('p', { className: 'hint', textContent: 'Solo una vez en cada aparato. Si ya la usas en otro, pega su enlace de acceso; si no, la dirección y la clave de Turso.' }),
-    element('label', {}, 'Enlace de acceso o dirección de Turso', url), secret, button, note));
-  const pasted = () => readLink(url.value.trim().split('#')[1] || '');
-  url.oninput = () => { secret.hidden = !!pasted(); token.required = !pasted(); };
-  form.onsubmit = async event => {
-    event.preventDefault();
-    button.disabled = true; note.className = 'hint'; note.textContent = 'Conectando…';
-    try { await connect(pasted() || { url: cleanUrl(url.value), token: token.value.trim() }); location.reload(); }
-    catch (problem) { note.className = 'bad'; note.textContent = problem.message; button.disabled = false; }
+  const build = (title, hint, fields, action, find, other) => {
+    const button = element('button', { className: 'main', textContent: action });
+    const form = element('form', {}, element('section', {}, element('strong', { textContent: title }),
+      element('p', { className: 'hint', textContent: hint }), ...fields, button, note, ...(other ? [other] : [])));
+    form.onsubmit = async event => {
+      event.preventDefault();
+      button.disabled = true; note.className = 'hint'; note.textContent = 'Conectando…';
+      try { await connect(await find()); location.reload(); }
+      catch (problem) { note.className = 'bad'; note.textContent = problem.message; button.disabled = false; }
+    };
+    $('setup').replaceChildren(form);
   };
-  $('setup').replaceChildren(form);
+  const swap = (text, show) => {
+    const button = element('button', { type: 'button', textContent: text });
+    button.onclick = () => { note.textContent = ''; show(); };
+    return button;
+  };
+  const byName = () => {
+    const name = element('input', { ...plain, type: 'text', name: 'username', autocomplete: 'username' });
+    const password = element('input', { ...plain, type: 'password', name: 'password', autocomplete: 'current-password' });
+    build('Entra en tu cortina', 'Solo una vez en cada aparato.',
+      [element('label', {}, 'Nombre', name), element('label', {}, 'Contraseña', password)],
+      'Entrar', () => unlock(locked, name.value, password.value), swap('Entrar con un enlace o con Turso', byLink));
+  };
+  const byLink = () => {
+    const url = element('input', { ...plain, type: 'text', placeholder: 'libsql://…turso.io', autocomplete: 'off' });
+    const token = element('input', { type: 'password', required: true, autocomplete: 'off' });
+    const secret = element('label', {}, 'Clave de acceso (token)', token);
+    const pasted = () => readLink(url.value.trim().split('#')[1] || '');
+    url.oninput = () => { secret.hidden = !!pasted(); token.required = !pasted(); };
+    build('Conecta con tu cortina',
+      'Solo una vez en cada aparato. Si ya la usas en otro, pega su enlace de acceso; si no, la dirección y la clave de Turso.',
+      [element('label', {}, 'Enlace de acceso o dirección de Turso', url), secret],
+      'Conectar', () => pasted() || { url: cleanUrl(url.value), token: token.value.trim() },
+      locked && swap('Entrar con nombre y contraseña', byName));
+  };
+  (locked ? byName : byLink)();
   $('setup').hidden = false;
 }
 // Miniaturas de las guardadas. El id es la huella del contenido: una vez hechas, valen siempre.
